@@ -13,7 +13,7 @@ AUDIT_LOG = LOGS_DIR / "audit.jsonl"
 if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
-OLLAMA_URL = os.getenv("MG_API_URL", "http://127.0.0.1:11434/api/chat")
+API_URL = os.getenv("MG_API_URL", "http://127.0.0.1:11434/api/chat")
 MODEL = os.getenv("MG_MODEL", "llama3.1:latest")
 ACTION_DELAY_SEC = float(os.getenv("MG_ACTION_DELAY", "1.0"))
 
@@ -43,29 +43,37 @@ def create_note(filename: str, content: str) -> str:
     log_event({"event": "file_written", "path": str(target), "model": MODEL})
     return f"Saved in sandbox: {target}"
 
+def call_model(system_prompt: str, instruction: str) -> str:
+    payload = {
+        "model": MODEL,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": instruction},
+        ],
+    }
+    if "/v1/chat/completions" not in API_URL:
+        payload["stream"] = False
+
+    resp = requests.post(API_URL, json=payload, timeout=120)
+    resp.raise_for_status()
+    body = resp.json()
+
+    if "choices" in body:
+        return body["choices"][0]["message"]["content"].strip()
+    return body["message"]["content"].strip()
+
 def ask_agent(instruction: str) -> str:
     system_prompt = (
-        "You are a local office assistant inside a harness. "
+        "You are a local office assistant inside a strict harness. "
         "Reply ONLY with valid JSON using one of these shapes: "
+        '{"tool":"list_originals"}, '
+        '{"tool":"read_original","filename":"doc.txt"}, '
         '{"tool":"create_note","filename":"note.txt","content":"..."}, '
         '{"tool":"build_report","output_name":"office_report.md"}, '
         '{"tool":"export_csv","csv_name":"workspace_notes.csv"}, '
         'or {"tool":"reply","message":"..."}.'
     )
-    resp = requests.post(
-        OLLAMA_URL,
-        json={
-            "model": MODEL,
-            "stream": False,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": instruction},
-            ],
-        },
-        timeout=120,
-    )
-    resp.raise_for_status()
-    raw = resp.json()["message"]["content"].strip()
+    raw = call_model(system_prompt, instruction)
 
     try:
         data = json.loads(raw)
@@ -74,6 +82,14 @@ def ask_agent(instruction: str) -> str:
         return raw
 
     tool = data.get("tool")
+    if tool == "list_originals":
+        from tools.office_bridge import list_originals
+        files = list_originals()
+        log_event({"event": "originals_listed", "count": len(files), "model": MODEL})
+        return f"Originals ({len(files)}): {', '.join(files) if files else 'empty'}"
+    if tool == "read_original":
+        from tools.office_bridge import read_original_safe
+        return read_original_safe(data.get("filename", ""))
     if tool == "create_note":
         return create_note(data.get("filename", "note.txt"), data.get("content", ""))
     if tool == "build_report":
@@ -85,7 +101,7 @@ def ask_agent(instruction: str) -> str:
     return data.get("message", raw)
 
 if __name__ == "__main__":
-    print(f"[HARNESS] model={MODEL} endpoint={OLLAMA_URL} delay={ACTION_DELAY_SEC}s")
+    print(f"[HARNESS] model={MODEL} endpoint={API_URL} delay={ACTION_DELAY_SEC}s")
     cmd = input("Command likhein: ").strip()
     if cmd:
         print(ask_agent(cmd))

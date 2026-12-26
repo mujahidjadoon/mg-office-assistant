@@ -82,3 +82,32 @@ def export_notes_csv(csv_name: str = "workspace_notes.csv") -> str:
 if __name__ == "__main__":
     print(build_workspace_report())
     print(export_notes_csv())
+
+def list_originals() -> list[str]:
+    originals_dir = BASE_DIR / "originals"
+    if not originals_dir.exists():
+        return []
+    return sorted(
+        p.name for p in originals_dir.iterdir()
+        if p.is_file() and not p.name.startswith(".")
+    )
+
+def read_original_safe(filename: str, max_chars: int = 4000) -> str:
+    originals_dir = BASE_DIR / "originals"
+    safe_name = Path(filename).name
+    target = originals_dir / safe_name
+
+    if not target.exists() or not target.is_file():
+        return f"Original file not found: {safe_name}"
+
+    if not require_approval(f"Read-only access to original '{safe_name}'"):
+        return "Read cancelled by user."
+
+    time.sleep(ACTION_DELAY_SEC)
+    content = target.read_text(encoding="utf-8", errors="replace")[:max_chars]
+    log_event({
+        "event": "original_read",
+        "path": str(target),
+        "chars_read": len(content),
+    })
+    return content
