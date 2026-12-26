@@ -14,7 +14,7 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 API_URL = os.getenv("MG_API_URL", "http://127.0.0.1:11434/api/chat")
-MODEL = os.getenv("MG_MODEL", "llama3.1:latest")
+MODEL = os.getenv("MG_MODEL", "qwen2.5:7b")
 ACTION_DELAY_SEC = float(os.getenv("MG_ACTION_DELAY", "1.0"))
 
 def log_event(entry: dict):
